@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
 Download the EUVD <-> CVE mapping CSV from ENISA and split it into one JSON
-file per EUVD ID, grouped in directories by year.
+file per CVE ID, grouped in directories by the CVE's year.
 
 Example:
-    EUVD-1999-0001 -> ./1999/EUVD-1999-0001.json
-                      {"EUVD-1999-0001": "CVE-1999-0001"}
+    CVE-1999-0001 -> ./1999/CVE-1999-0001.json
+                     {"CVE-1999-0001": "EUVD-1999-0001"}
 
 A SHA-256 checksum of the CSV is stored in euvd_last_hash.txt. If the CSV has
 the same checksum as last time, the script exits without touching any file.
@@ -32,8 +32,8 @@ from pathlib import Path
 URL = "https://euvdservices.enisa.europa.eu/api/dump/cve-euvd-mapping"
 HASH_FILENAME = "euvd_last_hash.txt"
 
-EUVD_RE = re.compile(r"EUVD-(\d{4})-\d+", re.IGNORECASE)
-CVE_RE = re.compile(r"CVE-\d{4}-\d+", re.IGNORECASE)
+EUVD_RE = re.compile(r"EUVD-\d{4}-\d+", re.IGNORECASE)
+CVE_RE = re.compile(r"CVE-(\d{4})-\d+", re.IGNORECASE)
 
 
 def download_csv(url: str) -> bytes:
@@ -63,7 +63,7 @@ def write_hash(hash_file: Path, digest: str) -> None:
 
 def parse_mapping(csv_text: str) -> dict[str, list[str]]:
     """
-    Return {EUVD_ID: [CVE_ID, ...]}.
+    Return {CVE_ID: [EUVD_ID, ...]}.
 
     Each line is scanned with regexes, so this works regardless of the
     delimiter (comma, semicolon, tab), quoting, column order or header row.
@@ -78,25 +78,27 @@ def parse_mapping(csv_text: str) -> dict[str, list[str]]:
 
         euvd_id = euvd.group(0).upper()
         cve_id = cve.group(0).upper()
-        if cve_id not in mapping[euvd_id]:
-            mapping[euvd_id].append(cve_id)
+        if euvd_id not in mapping[cve_id]:
+            mapping[cve_id].append(euvd_id)
 
     return mapping
 
 
 def write_files(mapping: dict[str, list[str]], out_dir: Path) -> int:
     count = 0
-    for euvd_id, cves in mapping.items():
-        year = EUVD_RE.match(euvd_id).group(1)
+    for cve_id, euvds in mapping.items():
+        match = CVE_RE.match(cve_id)
+        if not match:
+            continue
+        year = match.group(1)
         year_dir = out_dir / year
         year_dir.mkdir(parents=True, exist_ok=True)
 
-        # One CVE -> plain string, as requested. If an EUVD ID maps to
-        # several CVEs, keep them all as a list instead of losing data.
-        value = cves[0] if len(cves) == 1 else cves
+        # One EUVD -> plain string; multiple EUVDs -> list so no mappings are lost.
+        value = euvds[0] if len(euvds) == 1 else euvds
 
-        with open(year_dir / f"{euvd_id}.json", "w", encoding="utf-8") as f:
-            json.dump({euvd_id: value}, f, ensure_ascii=False)
+        with open(year_dir / f"{cve_id}.json", "w", encoding="utf-8") as f:
+            json.dump({cve_id: value}, f, ensure_ascii=False)
         count += 1
     return count
 
